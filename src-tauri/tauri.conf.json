@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "tauri-app",
+  "productName": "Avocado Pomodoro",
   "version": "0.1.0",
-  "identifier": "com.satyayendru.tauri-app",
+  "identifier": "com.satyayendru.avocado-pomodoro",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -10,11 +10,21 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "tauri-app",
-        "width": 800,
-        "height": 600
+        "label": "main",
+        "title": "Avocado Pomodoro",
+        "width": 200,
+        "height": 280,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "visibleOnAllWorkspaces": true,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "visible": false
       }
     ],
     "security": {

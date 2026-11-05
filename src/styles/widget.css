@@ -1,0 +1,100 @@
+@font-face {
+  font-family: "VT323";
+  src: url("../assets/fonts/VT323-Regular.ttf") format("truetype");
+  font-display: block;
+}
+@font-face {
+  font-family: "Silkscreen";
+  src: url("../assets/fonts/Silkscreen-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: "Silkscreen";
+  src: url("../assets/fonts/Silkscreen-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: block;
+}
+
+:root {
+  --outline: #141a33;
+  --pit: #4a2a1a;
+  --fill: #c9a36b;
+  --text: #fff4d6;
+  --muted: #b89b80;
+
+  --font-num: "VT323", ui-monospace, monospace;
+  --font-label: "Silkscreen", ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  background: transparent;
+  margin: 0;
+  overflow: hidden;
+}
+
+html,
+body {
+  width: 200px;
+  height: 280px;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.widget {
+  position: relative;
+  width: 200px;
+  height: 280px;
+}
+
+/* Sprite box: 192x272, centred in the 200x280 window. */
+.avocado,
+.drag-layer {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 192px;
+  height: 272px;
+}
+
+.avocado {
+  pointer-events: none;
+}
+
+.drag-layer {
+  background: transparent;
+}
+
+/* 112px circle, centre at 62% of sprite height: 4 + 0.62 * 272 ≈ 173. */
+.pit {
+  position: absolute;
+  left: 44px;
+  top: 117px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: var(--pit);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pit-minutes {
+  font-family: var(--font-num);
+  font-size: 44px;
+  line-height: 0.8;
+}
+
+.pit-label {
+  font-family: var(--font-label);
+  font-size: 8px;
+  letter-spacing: 1px;
+  color: var(--muted);
+  margin-top: 4px;
+}
