@@ -333,6 +333,51 @@ pub fn timer_skip(app: AppHandle, state: State<'_, SharedTimer>) -> Result<Snaps
     apply(&app, &state, |t, _| t.skip())
 }
 
+/// What the global shortcut does in each phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutAction {
+    Start,
+    Pause,
+    Resume,
+}
+
+/// Completed does nothing: LOG and SKIP stay deliberate clicks.
+pub fn shortcut_action(phase: Phase) -> Option<ShortcutAction> {
+    match phase {
+        Phase::Setup => Some(ShortcutAction::Start),
+        Phase::Running => Some(ShortcutAction::Pause),
+        Phase::Paused => Some(ShortcutAction::Resume),
+        Phase::Completed => None,
+    }
+}
+
+/// Global shortcut handler: start with the last minutes (empty task), pause or resume.
+pub fn shortcut_toggle(app: &AppHandle) {
+    let state = app.state::<SharedTimer>();
+    let mut started_minutes = None;
+    let result = apply(app, &state, |t, now| {
+        match shortcut_action(t.phase) {
+            Some(ShortcutAction::Start) => {
+                let minutes = (t.planned_ms / 60_000) as u32;
+                t.start(minutes, "", now, Local::now())?;
+                started_minutes = Some(minutes);
+                Ok(())
+            }
+            Some(ShortcutAction::Pause) => t.pause(now),
+            Some(ShortcutAction::Resume) => t.resume(now),
+            None => Err("shortcut ignored while Completed".into()),
+        }
+    });
+    match result {
+        Ok(_) => {
+            if let Some(m) = started_minutes {
+                config::update(app, |c| c.last_minutes = m);
+            }
+        }
+        Err(e) => eprintln!("shortcut: {e}"),
+    }
+}
+
 /// One task for the app's lifetime: drives completion, tick events and the
 /// menu bar title independently of the (throttleable) webview.
 pub fn spawn_ticker(app: AppHandle) {
@@ -572,6 +617,14 @@ mod tests {
         assert_eq!(format_mmss(59_000), "00:59");
         assert_eq!(format_mmss(0), "00:00");
         assert_eq!(format_mmss(120 * 60_000), "120:00");
+    }
+
+    #[test]
+    fn shortcut_maps_phase_to_action() {
+        assert_eq!(shortcut_action(Phase::Setup), Some(ShortcutAction::Start));
+        assert_eq!(shortcut_action(Phase::Running), Some(ShortcutAction::Pause));
+        assert_eq!(shortcut_action(Phase::Paused), Some(ShortcutAction::Resume));
+        assert_eq!(shortcut_action(Phase::Completed), None);
     }
 
     #[test]

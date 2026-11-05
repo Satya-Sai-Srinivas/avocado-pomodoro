@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BASE,
   FACES,
@@ -9,6 +9,9 @@ import {
 } from "../sprite/avocado";
 
 const SCALE = 8;
+const BLINK_MS = 120;
+const BLINK_MIN_GAP_MS = 4000;
+const BLINK_MAX_GAP_MS = 6000;
 
 type Run = { x: number; y: number; w: number; fill: string };
 
@@ -29,11 +32,39 @@ function toRuns(rows: readonly string[]): Run[] {
   return runs;
 }
 
+/** Blinks at a random 4–6 s interval, only while the face is normal. */
+function useBlink(enabled: boolean): boolean {
+  const [blinking, setBlinking] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: number | undefined;
+    const schedule = () => {
+      const gap = BLINK_MIN_GAP_MS + Math.random() * (BLINK_MAX_GAP_MS - BLINK_MIN_GAP_MS);
+      timer = window.setTimeout(() => {
+        setBlinking(true);
+        timer = window.setTimeout(() => {
+          setBlinking(false);
+          schedule();
+        }, BLINK_MS);
+      }, gap);
+    };
+    schedule();
+    return () => {
+      window.clearTimeout(timer);
+      setBlinking(false);
+    };
+  }, [enabled]);
+
+  return enabled && blinking;
+}
+
 export function Avocado({ face }: { face: Face }) {
+  const shown: Face = useBlink(face === "normal") ? "blink" : face;
   const runs = useMemo(() => {
-    const frame = FACES[face];
+    const frame = FACES[shown];
     return toRuns(BASE.map((row, i) => frame[i] ?? row));
-  }, [face]);
+  }, [shown]);
 
   return (
     <svg

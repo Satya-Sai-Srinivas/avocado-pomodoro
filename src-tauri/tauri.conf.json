@@ -24,6 +24,7 @@
         "visibleOnAllWorkspaces": true,
         "alwaysOnTop": false,
         "skipTaskbar": true,
+        "acceptFirstMouse": true,
         "visible": false
       }
     ],

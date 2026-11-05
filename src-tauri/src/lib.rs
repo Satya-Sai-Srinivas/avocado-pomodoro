@@ -10,6 +10,10 @@ use tauri::{
     App, Manager, PhysicalPosition, WebviewWindow,
 };
 use config::SharedConfig;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use timer::TimerState;
 
@@ -25,6 +29,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .invoke_handler(tauri::generate_handler![
             timer::get_state,
             timer::timer_start,
@@ -60,6 +65,7 @@ pub fn run() {
             window.show()?;
 
             build_tray(app, config.keep_on_top)?;
+            register_shortcut(app)?;
             timer::spawn_ticker(app.handle().clone());
             Ok(())
         })
@@ -88,6 +94,25 @@ fn place_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(x, y))
 }
 
+/// ⌃⌥P: start with the last minutes, pause, or resume (see `timer::shortcut_toggle`).
+fn register_shortcut(app: &App) -> tauri::Result<()> {
+    let toggle = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
+    app.handle().plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |app, shortcut, event| {
+                if event.state() == ShortcutState::Pressed && *shortcut == toggle {
+                    timer::shortcut_toggle(app);
+                }
+            })
+            .build(),
+    )?;
+    // Another app may own the combo; the widget still works without it.
+    if let Err(e) = app.global_shortcut().register(toggle) {
+        eprintln!("registering ⌃⌥P failed: {e}");
+    }
+    Ok(())
+}
+
 fn build_tray(app: &App, keep_on_top_checked: bool) -> tauri::Result<()> {
     let keep_on_top = CheckMenuItem::with_id(
         app,
@@ -99,9 +124,22 @@ fn build_tray(app: &App, keep_on_top_checked: bool) -> tauri::Result<()> {
     )?;
     let choose_vault =
         MenuItem::with_id(app, "choose_vault", "Choose Obsidian vault…", true, None::<&str>)?;
+    // The LaunchAgent itself is the source of truth, so this isn't kept in config.
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let launch_at_login = CheckMenuItem::with_id(
+        app,
+        "launch_at_login",
+        "Launch at login",
+        true,
+        autostart_enabled,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&keep_on_top, &choose_vault, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&keep_on_top, &choose_vault, &launch_at_login, &separator, &quit],
+    )?;
 
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Avocado Pomodoro")
@@ -112,6 +150,7 @@ fn build_tray(app: &App, keep_on_top_checked: bool) -> tauri::Result<()> {
     }
 
     let keep_on_top_item = keep_on_top.clone();
+    let launch_at_login_item = launch_at_login.clone();
     tray.on_menu_event(move |app, event| match event.id().as_ref() {
         "keep_on_top" => {
             let checked = keep_on_top_item.is_checked().unwrap_or(false);
@@ -128,6 +167,21 @@ fn build_tray(app: &App, keep_on_top_checked: bool) -> tauri::Result<()> {
                     eprintln!("choosing vault failed: {e}");
                 }
             });
+        }
+        "launch_at_login" => {
+            let wanted = launch_at_login_item.is_checked().unwrap_or(false);
+            let autolaunch = app.autolaunch();
+            let result = if wanted {
+                autolaunch.enable()
+            } else {
+                autolaunch.disable()
+            };
+            if let Err(e) = result {
+                eprintln!("launch at login: {e}");
+                // Show what is actually registered.
+                let actual = autolaunch.is_enabled().unwrap_or(!wanted);
+                let _ = launch_at_login_item.set_checked(actual);
+            }
         }
         "quit" => {
             let _ = app.save_window_state(StateFlags::POSITION);
