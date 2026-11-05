@@ -19,6 +19,7 @@
 :root {
   --outline: #141a33;
   --pit: #4a2a1a;
+  --pit-dark: #2a170d;
   --fill: #c9a36b;
   --text: #fff4d6;
   --muted: #b89b80;
@@ -70,6 +71,7 @@ body {
 
 /* 112px circle, centre at 62% of sprite height: 4 + 0.62 * 272 ≈ 173. */
 .pit {
+  --p: 0;
   position: absolute;
   left: 44px;
   top: 117px;
@@ -79,16 +81,83 @@ body {
   background: var(--pit);
   color: var(--text);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
 }
 
+/* Elapsed fraction sweeps clockwise from 12 o'clock. */
+.pit--progress {
+  background: conic-gradient(var(--fill) calc(var(--p) * 1turn), var(--pit) 0);
+}
+
+.pit-view {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.pit-view--clickable {
+  cursor: pointer;
+}
+
+/* --- Shared controls ---------------------------------------------------- */
+
+/* Zero-specificity reset so the classes below win without. */
+:where(.pit) :where(button, input) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  margin: 0;
+  padding: 0;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+:where(.pit) :where(input) {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.pit-btn {
+  font-family: var(--font-label);
+  font-size: 8px;
+  letter-spacing: 0.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  background: var(--pit-dark);
+  border: 1px solid var(--text);
+  cursor: pointer;
+}
+
+.pit-btn:hover,
+.pit-btn:focus-visible {
+  background: var(--text);
+  color: var(--pit-dark);
+}
+
+/* --- Setup ------------------------------------------------------------- */
+
 .pit-minutes {
   font-family: var(--font-num);
   font-size: 44px;
   line-height: 0.8;
+  height: 36px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.pit-minutes-input {
+  width: 64px;
+  border-bottom: 1px dotted var(--muted);
 }
 
 .pit-label {
@@ -96,5 +165,63 @@ body {
   font-size: 8px;
   letter-spacing: 1px;
   color: var(--muted);
-  margin-top: 4px;
+}
+
+.pit-task-input {
+  font-family: var(--font-num);
+  font-size: 15px;
+  width: 76px;
+  text-align: center;
+  border-bottom: 1px dotted var(--muted);
+  margin-bottom: 2px;
+}
+
+.pit-task-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* --- Running / paused / completed -------------------------------------- */
+
+/* Dark block keeps cream text legible over the tan progress fill. */
+.pit-readout {
+  max-width: 84px;
+  padding: 3px 8px 2px;
+  border-radius: 8px;
+  background: var(--pit-dark);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pit-readout--dim {
+  opacity: 0.5;
+}
+
+.pit-task {
+  max-width: 100%;
+  font-family: var(--font-label);
+  font-size: 8px;
+  font-variant: small-caps;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pit-time {
+  font-family: var(--font-num);
+  font-size: 30px;
+  line-height: 0.9;
+}
+
+.pit-controls {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+/* Reserve the row so the readout doesn't jump when controls appear. */
+.pit-controls--hidden {
+  visibility: hidden;
 }

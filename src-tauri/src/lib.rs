@@ -1,9 +1,14 @@
+mod timer;
+
+use std::sync::Mutex;
+
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     App, Manager, PhysicalPosition, WebviewWindow,
 };
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+use timer::TimerState;
 
 /// Margin between the widget and the work-area edges on first launch, in points.
 const FIRST_LAUNCH_MARGIN: f64 = 24.0;
@@ -16,6 +21,15 @@ pub fn run() {
                 .with_state_flags(StateFlags::POSITION)
                 .build(),
         )
+        .manage(Mutex::new(TimerState::default()))
+        .invoke_handler(tauri::generate_handler![
+            timer::get_state,
+            timer::timer_start,
+            timer::timer_pause,
+            timer::timer_resume,
+            timer::timer_stop,
+            timer::timer_skip,
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -34,6 +48,7 @@ pub fn run() {
             window.show()?;
 
             build_tray(app)?;
+            timer::spawn_ticker(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
