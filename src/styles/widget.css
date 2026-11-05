@@ -23,6 +23,7 @@
   --fill: #c9a36b;
   --text: #fff4d6;
   --muted: #b89b80;
+  --blush: #f07c8c;
 
   --font-num: "VT323", ui-monospace, monospace;
   --font-label: "Silkscreen", ui-monospace, monospace;
@@ -224,4 +225,33 @@ body {
 /* Reserve the row so the readout doesn't jump when controls appear. */
 .pit-controls--hidden {
   visibility: hidden;
+}
+
+/* --- Completed / logged ------------------------------------------------ */
+
+.pit-done {
+  font-family: var(--font-label);
+  font-size: 9px;
+  letter-spacing: 0.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pit-error {
+  font-family: var(--font-label);
+  font-size: 7px;
+  letter-spacing: 0.5px;
+  color: var(--blush);
+  background: var(--pit-dark);
+  padding: 1px 4px;
+}
+
+.pit-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pit-btn:disabled:hover {
+  background: var(--pit-dark);
+  color: var(--text);
 }

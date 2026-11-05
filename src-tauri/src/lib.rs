@@ -1,3 +1,5 @@
+mod config;
+mod logger;
 mod timer;
 
 use std::sync::Mutex;
@@ -7,6 +9,7 @@ use tauri::{
     tray::TrayIconBuilder,
     App, Manager, PhysicalPosition, WebviewWindow,
 };
+use config::SharedConfig;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use timer::TimerState;
 
@@ -21,7 +24,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::POSITION)
                 .build(),
         )
-        .manage(Mutex::new(TimerState::default()))
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             timer::get_state,
             timer::timer_start,
@@ -29,10 +32,16 @@ pub fn run() {
             timer::timer_resume,
             timer::timer_stop,
             timer::timer_skip,
+            timer::log_session,
+            timer::choose_vault,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let config = config::load(app.handle());
+            app.manage(Mutex::new(TimerState::with_minutes(config.last_minutes)));
+            app.manage::<SharedConfig>(Mutex::new(config.clone()));
 
             let window = app
                 .get_webview_window("main")
@@ -45,9 +54,12 @@ pub fn run() {
                     eprintln!("first-launch positioning failed: {e}");
                 }
             }
+            if config.keep_on_top {
+                let _ = window.set_always_on_top(true);
+            }
             window.show()?;
 
-            build_tray(app)?;
+            build_tray(app, config.keep_on_top)?;
             timer::spawn_ticker(app.handle().clone());
             Ok(())
         })
@@ -76,12 +88,20 @@ fn place_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(x, y))
 }
 
-fn build_tray(app: &App) -> tauri::Result<()> {
-    let keep_on_top =
-        CheckMenuItem::with_id(app, "keep_on_top", "Keep on top", true, false, None::<&str>)?;
+fn build_tray(app: &App, keep_on_top_checked: bool) -> tauri::Result<()> {
+    let keep_on_top = CheckMenuItem::with_id(
+        app,
+        "keep_on_top",
+        "Keep on top",
+        true,
+        keep_on_top_checked,
+        None::<&str>,
+    )?;
+    let choose_vault =
+        MenuItem::with_id(app, "choose_vault", "Choose Obsidian vault…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&keep_on_top, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&keep_on_top, &choose_vault, &separator, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Avocado Pomodoro")
@@ -98,6 +118,16 @@ fn build_tray(app: &App) -> tauri::Result<()> {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(checked);
             }
+            config::update(app, |c| c.keep_on_top = checked);
+        }
+        "choose_vault" => {
+            // Off the main thread: the picker blocks until dismissed.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = logger::choose_vault_inner(&app).await {
+                    eprintln!("choosing vault failed: {e}");
+                }
+            });
         }
         "quit" => {
             let _ = app.save_window_state(StateFlags::POSITION);

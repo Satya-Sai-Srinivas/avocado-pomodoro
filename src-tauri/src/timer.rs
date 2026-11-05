@@ -4,6 +4,7 @@
 //! `Instant` does not advance during system sleep, so closing the lid pauses a
 //! session. That is intended.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,9 @@ use chrono::{DateTime, Local};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::time::MissedTickBehavior;
+
+use crate::config;
+use crate::logger::{self, Outcome, SessionRecord};
 
 pub const EVENT_TICK: &str = "timer://tick";
 pub const EVENT_COMPLETE: &str = "timer://complete";
@@ -50,8 +54,7 @@ pub struct TimerState {
     /// Kept after a session ends so Setup shows the last used duration.
     pub planned_ms: u64,
     pub task: String,
-    /// Wall-clock start of the session, used by the log in Phase 3.
-    #[allow(dead_code)] // read by logger.rs in Phase 3
+    /// Wall-clock start of the session, used by the log.
     pub started_at: Option<DateTime<Local>>,
     /// Start of the current running stretch; `None` unless Running.
     pub run_started: Option<Instant>,
@@ -61,18 +64,23 @@ pub struct TimerState {
 
 impl Default for TimerState {
     fn default() -> Self {
+        Self::with_minutes(DEFAULT_MINUTES)
+    }
+}
+
+impl TimerState {
+    /// A Setup state showing `minutes` (e.g. the last used duration).
+    pub fn with_minutes(minutes: u32) -> Self {
         Self {
             phase: Phase::Setup,
-            planned_ms: minutes_to_ms(DEFAULT_MINUTES),
+            planned_ms: minutes_to_ms(minutes.clamp(MIN_MINUTES, MAX_MINUTES)),
             task: String::new(),
             started_at: None,
             run_started: None,
             accumulated_ms: 0,
         }
     }
-}
 
-impl TimerState {
     pub fn start(
         &mut self,
         minutes: u32,
@@ -105,11 +113,35 @@ impl TimerState {
         Ok(())
     }
 
-    /// Phase 2: back to Setup without logging. Phase 3 adds the 60 s log rule.
-    pub fn stop(&mut self) -> Result<(), String> {
+    /// Back to Setup. Returns the stopped session so the caller can apply the
+    /// 60 s logging rule.
+    pub fn stop(&mut self, now: Instant) -> Result<Option<SessionRecord>, String> {
         self.expect(&[Phase::Running, Phase::Paused], "stop")?;
+        let rec = self.record(now, Outcome::Stopped);
+        self.reset();
+        Ok(rec)
+    }
+
+    /// Completed → Setup after a successful LOG. `started_at` identifies the
+    /// session that was logged, so a different session is never dismissed.
+    pub fn finish_logged(&mut self, started_at: DateTime<Local>) -> Result<(), String> {
+        self.expect(&[Phase::Completed], "finish logging")?;
+        if self.started_at != Some(started_at) {
+            return Err("session changed while logging".into());
+        }
         self.reset();
         Ok(())
+    }
+
+    /// The current session as a log record; `None` if no session has started.
+    pub fn record(&self, now: Instant, outcome: Outcome) -> Option<SessionRecord> {
+        Some(SessionRecord {
+            started_at: self.started_at?,
+            planned_ms: self.planned_ms,
+            elapsed_ms: self.active_ms(now),
+            task: self.task.clone(),
+            outcome,
+        })
     }
 
     pub fn skip(&mut self) -> Result<(), String> {
@@ -227,7 +259,10 @@ pub fn timer_start(
     minutes: u32,
     task: String,
 ) -> Result<Snapshot, String> {
-    apply(&app, &state, |t, now| t.start(minutes, &task, now, Local::now()))
+    let snap = apply(&app, &state, |t, now| t.start(minutes, &task, now, Local::now()))?;
+    let last = (snap.planned_ms / 60_000) as u32;
+    config::update(&app, |c| c.last_minutes = last);
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -240,9 +275,57 @@ pub fn timer_resume(app: AppHandle, state: State<'_, SharedTimer>) -> Result<Sna
     apply(&app, &state, |t, now| t.resume(now))
 }
 
+/// Returns to Setup at once; then writes a stopped line only if the session had
+/// at least 60 s of active time (which may open the vault picker).
 #[tauri::command]
-pub fn timer_stop(app: AppHandle, state: State<'_, SharedTimer>) -> Result<Snapshot, String> {
-    apply(&app, &state, |t, _| t.stop())
+pub async fn timer_stop(app: AppHandle) -> Result<Snapshot, String> {
+    let mut rec = None;
+    let snap = apply(&app, &app.state::<SharedTimer>(), |t, now| {
+        rec = t.stop(now)?;
+        Ok(())
+    })?;
+    if let Some(rec) = rec.filter(|r| logger::should_log_stop(r.elapsed_ms)) {
+        logger::write_record(&app, &rec).await?;
+    }
+    Ok(snap)
+}
+
+/// Set while a LOG is in flight (e.g. the picker is open) to reject repeats.
+static LOGGING: AtomicBool = AtomicBool::new(false);
+
+/// Writes a completed line, then moves Completed → Setup. If the picker is
+/// cancelled or the write fails, the state stays Completed so LOG can be retried.
+#[tauri::command]
+pub async fn log_session(app: AppHandle) -> Result<Snapshot, String> {
+    if LOGGING.swap(true, Ordering::SeqCst) {
+        return Err("already logging".into());
+    }
+    let result = log_completed(&app).await;
+    LOGGING.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn log_completed(app: &AppHandle) -> Result<Snapshot, String> {
+    let rec = {
+        let state = app.state::<SharedTimer>();
+        let timer = lock(&state);
+        timer.expect(&[Phase::Completed], "log")?;
+        timer
+            .record(Instant::now(), Outcome::Completed)
+            .ok_or("session has no start time")?
+    };
+    logger::write_record(app, &rec).await?;
+    apply(app, &app.state::<SharedTimer>(), |t, _| {
+        t.finish_logged(rec.started_at)
+    })
+}
+
+/// Always opens the folder picker; returns the chosen vault, or `None` on cancel.
+#[tauri::command]
+pub async fn choose_vault(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(logger::choose_vault_inner(&app)
+        .await?
+        .map(|p| p.display().to_string()))
 }
 
 #[tauri::command]
@@ -389,8 +472,9 @@ mod tests {
         let mut s = TimerState::default();
         assert!(s.pause(t0).is_err());
         assert!(s.resume(t0).is_err());
-        assert!(s.stop().is_err());
+        assert!(s.stop(t0).is_err());
         assert!(s.skip().is_err());
+        assert!(s.finish_logged(Local::now()).is_err());
         assert_eq!(s.phase, Phase::Setup);
 
         let mut s = started(1, t0);
@@ -405,7 +489,7 @@ mod tests {
     fn stop_and_skip_return_to_setup_keeping_duration() {
         let t0 = Instant::now();
         let mut s = started(7, t0);
-        s.stop().unwrap();
+        s.stop(t0 + ms(1_000)).unwrap();
         assert_eq!(s.phase, Phase::Setup);
         assert_eq!(s.planned_ms, 7 * 60_000);
         assert!(s.task.is_empty());
@@ -416,6 +500,51 @@ mod tests {
         s.skip().unwrap();
         assert_eq!(s.phase, Phase::Setup);
         assert_eq!(s.planned_ms, 60_000);
+    }
+
+    #[test]
+    fn completed_record_uses_planned_time() {
+        let t0 = Instant::now();
+        let mut s = started(1, t0);
+        assert!(s.complete_if_due(t0 + ms(61_500)));
+        let rec = s.record(t0 + ms(70_000), Outcome::Completed).unwrap();
+        assert_eq!(rec.elapsed_ms, 60_000);
+        assert_eq!(rec.planned_ms, 60_000);
+        assert_eq!(rec.task, "task");
+        assert_eq!(Some(rec.started_at), s.started_at);
+    }
+
+    #[test]
+    fn stopped_record_excludes_pauses() {
+        let t0 = Instant::now();
+        let mut s = started(25, t0);
+        s.pause(t0 + ms(60_000)).unwrap();
+        s.resume(t0 + ms(600_000)).unwrap();
+        let rec = s.stop(t0 + ms(660_000)).unwrap().unwrap();
+        assert_eq!(rec.elapsed_ms, 120_000);
+        assert_eq!(rec.outcome, Outcome::Stopped);
+        assert_eq!(s.phase, Phase::Setup);
+    }
+
+    #[test]
+    fn finish_logged_only_dismisses_the_logged_session() {
+        let t0 = Instant::now();
+        let mut s = started(1, t0);
+        s.complete_if_due(t0 + ms(60_000));
+        let started_at = s.started_at.unwrap();
+        assert!(s.finish_logged(started_at - chrono::Duration::seconds(1)).is_err());
+        assert_eq!(s.phase, Phase::Completed);
+        s.finish_logged(started_at).unwrap();
+        assert_eq!(s.phase, Phase::Setup);
+        assert_eq!(s.planned_ms, 60_000);
+        assert!(s.task.is_empty());
+    }
+
+    #[test]
+    fn with_minutes_clamps() {
+        assert_eq!(TimerState::with_minutes(0).planned_ms, 60_000);
+        assert_eq!(TimerState::with_minutes(50).planned_ms, 50 * 60_000);
+        assert_eq!(TimerState::with_minutes(999).planned_ms, 120 * 60_000);
     }
 
     #[test]
